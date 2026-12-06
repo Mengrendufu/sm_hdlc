@@ -62,22 +62,27 @@ static size_t reference_(uint8_t *wire,
     return n;
 }
 
+static HdlcTestByteSink output;
+
+static void emit_(uint8_t byte) {
+    HdlcTest_captureByte_(&output, byte);
+}
+
 int main(void) {
     HdlcEncoder encoder;
-    HdlcTestByteSink output = {0};
     HdlcFramingVtbl const *const profiles[] = {
         &HdlcFraming_defaultVtbl, &zeroFraming_,
     };
     uint8_t payload[UINT8_MAX];
     uint8_t raw[4U + UINT8_MAX];
-    HdlcEncoderFrameSink sink = {
-        raw, {&HdlcTest_captureByte_, &output}, {&HdlcTest_gc_, NULL},
+    HdlcEncoderSink_Frame sink = {
+        raw, &emit_, &HdlcTest_gc_,
     };
     uint8_t expected[sizeof(output.wire)];
     for (size_t profile = 0U; profile < 2U; ++profile) {
         HdlcFramingVtbl const *framing = profiles[profile];
-        HdlcEncoder_ctor(&encoder, framing, (HdlcEncoderNotifySink){0});
-        CHECK(encoder.sink == NULL);
+        HdlcEncoder_ctor(&encoder, framing, NULL);
+        CHECK(encoder.frame == NULL);
         for (unsigned size = 0U; size <= UINT8_MAX; ++size) {
             for (unsigned seed = 0U; seed <= UINT8_MAX; ++seed) {
                 for (size_t i = 0U; i < size; ++i) {
@@ -91,17 +96,17 @@ int main(void) {
                                      recId, payload, size);
                 HdlcEncoder_init(&encoder, &sink);
                 CHECK(output.size == 0U);
-                CHECK(encoder.sink == &sink && encoder.idx == 0U);
+                CHECK(encoder.frame == &sink && encoder.idx == 0U);
                 for (size_t i = 0U; i < count; ++i) {
-                    CHECK(encoder.sink == &sink);
+                    CHECK(encoder.frame == &sink);
                     CHECK(output.size == i);
                     HdlcEncoder_dispatch(&encoder);
                     CHECK(output.size == i + 1U);
                     CHECK(output.wire[i] == expected[i]);
                 }
-                CHECK(encoder.sink == &sink);
+                CHECK(encoder.frame == &sink);
                 HdlcEncoder_dispatch(&encoder);
-                CHECK(encoder.sink == NULL);
+                CHECK(encoder.frame == NULL);
                 HdlcEncoder_dispatch(&encoder);
                 CHECK(output.size == count);
             }
@@ -109,9 +114,9 @@ int main(void) {
     }
 
     HdlcEncoder_ctor(&encoder, &HdlcFraming_defaultVtbl,
-                     (HdlcEncoderNotifySink){0});
+                     NULL);
     memset(payload, 0x7E, sizeof(payload));
-    size_t count = reference_(expected, encoder.framing,
+    size_t count = reference_(expected, encoder.esc,
                               0x7DU, 0x7EU, payload, 0x7DU);
     for (size_t cut = 0U; cut <= count; ++cut) {
         output.size = 0U;
@@ -120,15 +125,15 @@ int main(void) {
         for (size_t i = 0U; i < cut; ++i) {
             HdlcEncoder_dispatch(&encoder);
         }
-        CHECK(encoder.sink == &sink && output.size == cut);
-        CHECK(encoder.framing == &HdlcFraming_defaultVtbl);
-        CHECK(encoder.notify.notify == NULL);
+        CHECK(encoder.frame == &sink && output.size == cut);
+        CHECK(encoder.esc == &HdlcFraming_defaultVtbl);
+        CHECK(encoder.notify == NULL);
         for (size_t i = cut; i < count; ++i) {
             HdlcEncoder_dispatch(&encoder);
         }
-        CHECK(encoder.sink == &sink);
+        CHECK(encoder.frame == &sink);
         HdlcEncoder_dispatch(&encoder);
-        CHECK(encoder.sink == NULL);
+        CHECK(encoder.frame == NULL);
         HdlcEncoder_dispatch(&encoder);
         CHECK(output.size == count);
         CHECK(memcmp(output.wire, expected, count) == 0);

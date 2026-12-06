@@ -29,39 +29,39 @@ enum HdlcEncoderState_ {
 };
 
 static void HdlcEncoder_emit_(HdlcEncoder *me, uint8_t byte) {
-    (*me->sink->emit.emit)(me->sink->emit.ctx, byte);
+    (*me->frame->emit)(byte);
 }
 
 static uint8_t HdlcEncoder_current_(HdlcEncoder const *me) {
-    HDLC_ASSERT(me->idx < 3U + me->sink->raw[2]);
-    return me->sink->raw[me->idx];
+    HDLC_ASSERT(me->idx < 3U + me->frame->raw[2]);
+    return me->frame->raw[me->idx];
 }
 
 static bool HdlcEncoder_payloadDone_(HdlcEncoder const *me) {
-    return me->idx == 3U + me->sink->raw[2];
+    return me->idx == 3U + me->frame->raw[2];
 }
 
 static void HdlcEncoder_notify_(HdlcEncoder *me, HdlcEncoderStatus status) {
-    if (me->notify.notify != NULL) {
-        (*me->notify.notify)(me->notify.ctx, status);
+    if (me->notify != NULL) {
+        (*me->notify)(status);
     }
 }
 
 static bool HdlcEncoder_needsEscape_(HdlcEncoder const *me, uint8_t byte) {
-    return byte == (*me->framing->escape)()
-           || byte == (*me->framing->frameFlag)();
+    return byte == (*me->esc->escape)()
+           || byte == (*me->esc->frameFlag)();
 }
 
 static uint8_t HdlcEncoder_escape_(HdlcEncoder const *me, uint8_t byte) {
-    uint8_t const encoded = (*me->framing->transform)(byte);
-    HDLC_ASSERT(encoded != (*me->framing->frameFlag)()
-                && encoded != (*me->framing->escape)());
+    uint8_t const encoded = (*me->esc->transform)(byte);
+    HDLC_ASSERT(encoded != (*me->esc->frameFlag)()
+                && encoded != (*me->esc->escape)());
     return encoded;
 }
 
 void HdlcEncoder_ctor(HdlcEncoder *me,
                       HdlcFramingVtbl const *framing,
-                      HdlcEncoderNotifySink notify)
+                      HdlcEncoderSink_DoneNotify notify)
 {
     HDLC_ASSERT(me != NULL);
     HDLC_ASSERT(framing != NULL);
@@ -69,22 +69,22 @@ void HdlcEncoder_ctor(HdlcEncoder *me,
     HDLC_ASSERT(framing->escape != NULL);
     HDLC_ASSERT(framing->transform != NULL);
     HDLC_ASSERT((*framing->frameFlag)() != (*framing->escape)());
-    me->framing = framing;
+    me->esc = framing;
     me->notify = notify;
-    me->sink = NULL;
+    me->frame = NULL;
     me->idx = 0U;
     me->chksum = 0U;
     me->state = HDLC_TX_DEAD_;
 }
 
-void HdlcEncoder_init(HdlcEncoder *me, HdlcEncoderFrameSink const *sink) {
+void HdlcEncoder_init(HdlcEncoder *me, HdlcEncoderSink_Frame const *frame) {
     HDLC_ASSERT(me != NULL);
     HDLC_ASSERT(me->state == HDLC_TX_DEAD_);
-    HDLC_ASSERT(sink != NULL
-                && sink->raw != NULL
-                && sink->emit.emit != NULL
-                && sink->gc.gc != NULL);
-    me->sink = sink;
+    HDLC_ASSERT(frame != NULL
+                && frame->raw != NULL
+                && frame->emit != NULL
+                && frame->gc != NULL);
+    me->frame = frame;
     me->idx = 0U;
     me->chksum = 0U;
     me->state = HDLC_TX_IDLE_;
@@ -96,7 +96,7 @@ void HdlcEncoder_dispatch(HdlcEncoder *me) {
 
     switch (me->state) {
         case HDLC_TX_IDLE_:
-            HdlcEncoder_emit_(me, (*me->framing->frameFlag)());
+            HdlcEncoder_emit_(me, (*me->esc->frameFlag)());
             me->idx = 0U;
             me->state = HDLC_TX_SEQ_;
             break;
@@ -105,7 +105,7 @@ void HdlcEncoder_dispatch(HdlcEncoder *me) {
             uint8_t const byte = HdlcEncoder_current_(me);
             me->chksum = (uint8_t)(me->chksum + byte);
             if (HdlcEncoder_needsEscape_(me, byte)) {
-                HdlcEncoder_emit_(me, (*me->framing->escape)());
+                HdlcEncoder_emit_(me, (*me->esc->escape)());
                 me->state = HDLC_TX_SEQ_ESCAPED_;
             } else {
                 HdlcEncoder_emit_(me, byte);
@@ -126,7 +126,7 @@ void HdlcEncoder_dispatch(HdlcEncoder *me) {
             uint8_t const byte = HdlcEncoder_current_(me);
             me->chksum = (uint8_t)(me->chksum + byte);
             if (HdlcEncoder_needsEscape_(me, byte)) {
-                HdlcEncoder_emit_(me, (*me->framing->escape)());
+                HdlcEncoder_emit_(me, (*me->esc->escape)());
                 me->state = HDLC_TX_REC_ID_ESCAPED_;
             } else {
                 HdlcEncoder_emit_(me, byte);
@@ -147,7 +147,7 @@ void HdlcEncoder_dispatch(HdlcEncoder *me) {
             uint8_t const byte = HdlcEncoder_current_(me);
             me->chksum = (uint8_t)(me->chksum + byte);
             if (HdlcEncoder_needsEscape_(me, byte)) {
-                HdlcEncoder_emit_(me, (*me->framing->escape)());
+                HdlcEncoder_emit_(me, (*me->esc->escape)());
                 me->state = HDLC_TX_LENGTH_ESCAPED_;
             } else {
                 HdlcEncoder_emit_(me, byte);
@@ -170,7 +170,7 @@ void HdlcEncoder_dispatch(HdlcEncoder *me) {
             uint8_t const byte = HdlcEncoder_current_(me);
             me->chksum = (uint8_t)(me->chksum + byte);
             if (HdlcEncoder_needsEscape_(me, byte)) {
-                HdlcEncoder_emit_(me, (*me->framing->escape)());
+                HdlcEncoder_emit_(me, (*me->esc->escape)());
                 me->state = HDLC_TX_PAYLOAD_ESCAPED_;
             } else {
                 HdlcEncoder_emit_(me, byte);
@@ -193,7 +193,7 @@ void HdlcEncoder_dispatch(HdlcEncoder *me) {
             me->chksum = (uint8_t)~me->chksum;
             uint8_t const byte = me->chksum;
             if (HdlcEncoder_needsEscape_(me, byte)) {
-                HdlcEncoder_emit_(me, (*me->framing->escape)());
+                HdlcEncoder_emit_(me, (*me->esc->escape)());
                 me->state = HDLC_TX_CHECKSUM_ESCAPED_;
             } else {
                 HdlcEncoder_emit_(me, byte);
@@ -209,14 +209,14 @@ void HdlcEncoder_dispatch(HdlcEncoder *me) {
             break;
 
         case HDLC_TX_CLOSE_FLAG_:
-            HdlcEncoder_emit_(me, (*me->framing->frameFlag)());
+            HdlcEncoder_emit_(me, (*me->esc->frameFlag)());
             me->state = HDLC_TX_INACTIVE_;
             break;
 
         case HDLC_TX_INACTIVE_: {
-            HdlcEncoderFrameSink const *sink = me->sink;
-            me->sink = NULL;
-            (*sink->gc.gc)(sink->gc.ctx, sink->raw);
+            HdlcEncoderSink_Frame const *frame = me->frame;
+            me->frame = NULL;
+            (*frame->gc)(frame->raw);
             HdlcEncoder_notify_(me, HDLC_ENCODER_READY);
             me->state = HDLC_TX_DEAD_;
             break;

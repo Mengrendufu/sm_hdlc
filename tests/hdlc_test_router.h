@@ -14,9 +14,9 @@
 
 static void HdlcTest_input_(HdlcDecoder *me, uint8_t byte) {
     HdlcDecoderEvt const e = {
-        .sig = byte == (*me->framing->frameFlag)()
+        .sig = byte == (*me->esc->frameFlag)()
                ? HDLC_DECODER_FRAME_FLAG_SIG
-               : (byte == (*me->framing->escape)()
+               : (byte == (*me->esc->escape)()
                   ? HDLC_DECODER_ESCAPE_SIG : HDLC_DECODER_BYTE_SIG),
         .byte = byte,
     };

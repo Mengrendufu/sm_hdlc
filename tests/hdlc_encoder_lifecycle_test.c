@@ -8,6 +8,7 @@
 // See http://www.wtfpl.net/ for more details.
 //============================================================================
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,60 +34,58 @@ typedef struct {
 } Owner;
 
 typedef struct {
-    HdlcEncoderFrameSink sink;
+    HdlcEncoderSink_Frame sink;
     Owner *owner;
     uint8_t raw[];
 } Carrier;
 
-static void emit_(void *ctx, uint8_t byte) {
-    Owner *owner = ctx;
-    if (owner->size >= sizeof(owner->wire)) {
+static Owner owner;
+
+static void emit_(uint8_t byte) {
+    if (owner.size >= sizeof(owner.wire)) {
         abort();
     }
-    owner->wire[owner->size++] = byte;
+    owner.wire[owner.size++] = byte;
 }
 
-static void gc_(void *ctx, uint8_t const *raw) {
-    Owner *owner = ctx;
-    owner->valid = owner->valid && raw != NULL
-                   && owner->encoder->sink == NULL;
-    ++owner->gc;
-    if (owner->release) {
+static void gc_(uint8_t const *raw) {
+    owner.valid = owner.valid && raw != NULL
+                  && owner.encoder->frame == NULL;
+    ++owner.gc;
+    if (owner.release) {
         free((void *)raw);
     }
 }
 
-static void notify_(void *ctx, HdlcEncoderStatus status) {
-    Owner *owner = ctx;
+static void notify_(HdlcEncoderStatus status) {
     if (status == HDLC_ENCODER_BUSY) {
-        ++owner->busy;
-        owner->valid = owner->valid
-                       && owner->encoder->sink != NULL;
+        ++owner.busy;
+        owner.valid = owner.valid
+                      && owner.encoder->frame != NULL;
     } else {
-        ++owner->ready;
-        owner->valid = owner->valid
-                       && owner->encoder->sink == NULL
-                       && owner->gc == owner->ready;
+        ++owner.ready;
+        owner.valid = owner.valid
+                      && owner.encoder->frame == NULL
+                      && owner.gc == owner.ready;
     }
 }
 
-static void reclaimCarrier_(void *ctx, uint8_t const *raw) {
-    Carrier *carrier = ctx;
-    Owner *owner = carrier->owner;
-    owner->valid = owner->valid && raw == carrier->raw
-                   && owner->encoder->sink == NULL;
-    ++owner->gc;
+static void reclaimCarrier_(uint8_t const *raw) {
+    Carrier *carrier = (Carrier *)((uint8_t *)raw - offsetof(Carrier, raw));
+    Owner *const carrierOwner = carrier->owner;
+    carrierOwner->valid = carrierOwner->valid
+                          && carrierOwner->encoder->frame == NULL;
+    ++carrierOwner->gc;
     free(carrier);
 }
 
 int main(void) {
     HdlcEncoder encoder;
-    Owner owner = {0};
     owner.encoder = &encoder;
     owner.valid = true;
     HdlcEncoder_ctor(&encoder, &HdlcFraming_defaultVtbl,
-                     (HdlcEncoderNotifySink){&notify_, &owner});
-    CHECK(encoder.sink == NULL);
+                     &notify_);
+    CHECK(encoder.frame == NULL);
     HdlcEncoder_dispatch(&encoder);
     CHECK(owner.size == 0U && owner.gc == 0U);
 
@@ -95,10 +94,10 @@ int main(void) {
         0x7EU, 1U, 2U, 2U, 0x7DU, 0x5EU, 0x7DU, 0x5DU,
         0xFFU, 0x7EU,
     };
-    HdlcEncoderFrameSink frame = {raw, {&emit_, &owner}, {&gc_, &owner}};
+    HdlcEncoderSink_Frame frame = {raw, &emit_, &gc_};
     HdlcEncoder_init(&encoder, &frame);
     CHECK(owner.busy == 1U && owner.ready == 0U);
-    CHECK(owner.size == 0U && encoder.sink == &frame);
+    CHECK(owner.size == 0U && encoder.frame == &frame);
     CHECK(encoder.idx == 0U && encoder.chksum == 0U);
     for (size_t i = 0U; i < sizeof(expected); ++i) {
         HdlcEncoder_dispatch(&encoder);
@@ -106,10 +105,10 @@ int main(void) {
         CHECK(owner.wire[i] == expected[i]);
         CHECK(owner.gc == 0U && owner.ready == 0U);
     }
-    CHECK(encoder.sink == &frame);
+    CHECK(encoder.frame == &frame);
     HdlcEncoder_dispatch(&encoder);
     CHECK(owner.gc == 1U && owner.ready == 1U && owner.valid);
-    CHECK(owner.size == sizeof(expected) && encoder.sink == NULL);
+    CHECK(owner.size == sizeof(expected) && encoder.frame == NULL);
     for (unsigned i = 0U; i < 10U; ++i) {
         HdlcEncoder_dispatch(&encoder);
     }
@@ -122,8 +121,8 @@ int main(void) {
     heap[2] = 0U;
     owner.release = true;
     owner.size = 0U;
-    HdlcEncoderFrameSink allocated = {
-        heap, {&emit_, &owner}, {&gc_, &owner},
+    HdlcEncoderSink_Frame allocated = {
+        heap, &emit_, &gc_,
     };
     HdlcEncoder_init(&encoder, &allocated);
     while (owner.ready != owner.busy) {
@@ -131,7 +130,7 @@ int main(void) {
     }
     CHECK(owner.size == 6U && owner.valid);
     CHECK(owner.ready == owner.busy && owner.ready == owner.gc);
-    CHECK(encoder.sink == NULL);
+    CHECK(encoder.frame == NULL);
 
     for (unsigned size = 0U; size <= UINT8_MAX; ++size) {
         Carrier *carrier = malloc(sizeof(*carrier) + 3U + size);
@@ -143,8 +142,8 @@ int main(void) {
         for (size_t i = 0U; i < size; ++i) {
             carrier->raw[3U + i] = (uint8_t)(size + i);
         }
-        carrier->sink = (HdlcEncoderFrameSink){
-            carrier->raw, {&emit_, &owner}, {&reclaimCarrier_, carrier},
+        carrier->sink = (HdlcEncoderSink_Frame){
+            carrier->raw, &emit_, &reclaimCarrier_,
         };
         uint8_t body[4U + UINT8_MAX];
         size_t count = HdlcTest_buildFrame_(body, 0x7DU, 0x7EU,
@@ -167,7 +166,7 @@ int main(void) {
             HdlcEncoder_dispatch(&encoder);
         }
         CHECK(owner.size == n && memcmp(owner.wire, wire, n) == 0);
-        CHECK(encoder.idx == 3U + size && encoder.sink == NULL);
+        CHECK(encoder.idx == 3U + size && encoder.frame == NULL);
         CHECK(owner.ready == owner.gc && owner.busy == owner.gc);
         CHECK(owner.valid);
         HdlcEncoder_dispatch(&encoder);

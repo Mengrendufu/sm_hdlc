@@ -8,6 +8,7 @@
 // See http://www.wtfpl.net/ for more details.
 //============================================================================
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,41 +27,40 @@ typedef struct {
 } App;
 
 typedef struct {
-    HdlcEncoderFrameSink sink;
+    HdlcEncoderSink_Frame sink;
     App *owner;
     uint8_t raw[];
 } AppFrame;
 
-static void AppOutput_emit_(void *ctx, uint8_t byte) {
-    AppOutput *output = ctx;
-    if (output->size == sizeof(output->wire)) {
+static App app;
+
+static void AppOutput_emit_(uint8_t byte) {
+    if (app.output.size == sizeof(app.output.wire)) {
         abort();
     }
-    output->wire[output->size++] = byte;
+    app.output.wire[app.output.size++] = byte;
 }
 
-static void AppFrame_gc_(void *ctx, uint8_t const *raw) {
-    AppFrame *frame = ctx;
-    App *app = frame->owner;
-    if (raw != frame->raw || app->encoder.sink != NULL) {
+static void AppFrame_gc_(uint8_t const *raw) {
+    AppFrame *frame = (AppFrame *)((uint8_t *)raw - offsetof(AppFrame, raw));
+    App *owner = frame->owner;
+    if (owner->encoder.frame != NULL) {
         abort();
     }
-    ++app->reclaimed;
+    ++owner->reclaimed;
     free(frame);
 }
 
-static void App_notify_(void *ctx, HdlcEncoderStatus status) {
-    App *app = ctx;
-    if (status == HDLC_ENCODER_READY && app->reclaimed != 1U) {
+static void App_notify_(HdlcEncoderStatus status) {
+    if (status == HDLC_ENCODER_READY && app.reclaimed != 1U) {
         abort();
     }
-    app->ready = status == HDLC_ENCODER_READY;
+    app.ready = status == HDLC_ENCODER_READY;
 }
 
 int main(void) {
-    App app = {0};
     HdlcEncoder_ctor(&app.encoder, &HdlcFraming_defaultVtbl,
-                     (HdlcEncoderNotifySink){&App_notify_, &app});
+                     &App_notify_);
     uint8_t const raw[] = {1U, 2U, 2U, 0x7EU, 0x7DU};
     uint8_t const expected[] = {
         0x7EU, 1U, 2U, 2U, 0x7DU, 0x5EU, 0x7DU, 0x5DU, 0xFFU, 0x7EU,
@@ -71,8 +71,8 @@ int main(void) {
     }
     frame->owner = &app;
     memcpy(frame->raw, raw, sizeof(raw));
-    frame->sink = (HdlcEncoderFrameSink){
-        frame->raw, {&AppOutput_emit_, &app.output}, {&AppFrame_gc_, frame},
+    frame->sink = (HdlcEncoderSink_Frame){
+        frame->raw, &AppOutput_emit_, &AppFrame_gc_,
     };
     HdlcEncoder_init(&app.encoder, &frame->sink);
     frame = NULL;
@@ -84,7 +84,7 @@ int main(void) {
     }
     HdlcEncoder_dispatch(&app.encoder);
     valid = valid && app.ready && app.reclaimed == 1U
-            && app.encoder.sink == NULL && app.output.size == sizeof(expected)
+            && app.encoder.frame == NULL && app.output.size == sizeof(expected)
             && memcmp(app.output.wire, expected, sizeof(expected)) == 0;
     HdlcEncoder_dispatch(&app.encoder);
     valid = valid && app.reclaimed == 1U

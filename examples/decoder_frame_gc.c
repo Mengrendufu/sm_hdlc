@@ -35,14 +35,16 @@ typedef struct {
     unsigned reclaimed;
 } App;
 
+static App app;
+
 static void AppFrame_gc_(AppFrame *frame) {
     ++*frame->reclaimed;
     free(frame);
 }
 
-static HdlcDecoderFrame *App_acquire_(void *ctx) {
-    App *app = ctx;
-    if (app->working != NULL) {
+static HdlcDecoderFrame *App_acquire_(void) {
+    App *const me = &app;
+    if (me->working != NULL) {
         abort();
     }
     AppFrame *frame = malloc(sizeof(*frame) + APP_FRAME_CAPACITY);
@@ -51,21 +53,21 @@ static HdlcDecoderFrame *App_acquire_(void *ctx) {
     }
     frame->frame = (HdlcDecoderFrame){frame->raw, APP_FRAME_CAPACITY};
     frame->gc = &AppFrame_gc_;
-    frame->reclaimed = &app->reclaimed;
-    app->working = frame;
-    ++app->allocated;
+    frame->reclaimed = &me->reclaimed;
+    me->working = frame;
+    ++me->allocated;
     return &frame->frame;
 }
 
-static void App_receive_(void *ctx, HdlcDecoderFrame *frame) {
-    App *app = ctx;
-    if (app->working == NULL || frame != &app->working->frame
-        || app->count == APP_RESULT_CAPACITY)
+static void App_receive_(HdlcDecoderFrame *frame) {
+    App *const me = &app;
+    if (me->working == NULL || frame != &me->working->frame
+        || me->count == APP_RESULT_CAPACITY)
     {
         abort();
     }
-    app->results[app->count++] = app->working;
-    app->working = NULL;
+    me->results[me->count++] = me->working;
+    me->working = NULL;
 }
 
 static void App_input_(App *app, uint8_t const *bytes, size_t size) {
@@ -94,8 +96,8 @@ static void AppFrame_process_(AppFrame const *frame) {
 
 static void App_stop_(App *app) {
     HdlcDecoder_ctor(&app->decoder, &HdlcFraming_defaultVtbl,
-                     (HdlcDecoderAcquireSink){&App_acquire_, app},
-                     (HdlcDecoderFrameSink){&App_receive_, app});
+                     &App_acquire_,
+                     &App_receive_);
     AppFrame *frame = app->working;
     app->working = NULL;
     if (frame != NULL) {
@@ -104,10 +106,9 @@ static void App_stop_(App *app) {
 }
 
 int main(void) {
-    App app = {0};
     HdlcDecoder_ctor(&app.decoder, &HdlcFraming_defaultVtbl,
-                     (HdlcDecoderAcquireSink){&App_acquire_, &app},
-                     (HdlcDecoderFrameSink){&App_receive_, &app});
+                     &App_acquire_,
+                     &App_receive_);
     uint8_t const wire[] = {
         0x7EU, 1U, 2U, 2U, 0x7DU, 0x5EU, 0x7DU, 0x5DU, 0xFFU, 0x7EU,
         3U, 4U, 0U, 0U, 0x7EU,

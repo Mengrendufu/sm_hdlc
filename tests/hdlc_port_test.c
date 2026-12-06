@@ -49,20 +49,17 @@ void HdlcTest_assert(int condition) {
     }
 }
 
-static void capture_(void *ctx, HdlcDecoderFrame *frame) {
-    (void)ctx;
+static void capture_(HdlcDecoderFrame *frame) {
     (void)frame;
     ++frames_;
 }
 
-static void captureByte_(void *ctx, uint8_t byte) {
-    (void)ctx;
+static void captureByte_(uint8_t byte) {
     (void)byte;
     ++bytes_;
 }
 
-static void gc_(void *ctx, uint8_t const *raw) {
-    (void)ctx;
+static void gc_(uint8_t const *raw) {
     (void)raw;
     ++reclaimed_;
 }
@@ -71,28 +68,36 @@ static uint8_t identity_(uint8_t byte) {
     return byte;
 }
 
-static HdlcDecoderFrame *provide_(void *ctx) {
-    return ctx;
+static HdlcTestFrameSource source;
+static HdlcDecoderFrame provided_;
+
+static HdlcDecoderFrame *acquireSource_(void) {
+    return HdlcTest_acquireFrame_(&source);
+}
+
+static HdlcDecoderFrame *provide_(void) {
+    return &provided_;
+}
+
+static HdlcDecoderFrame *nullAcquire_(void) {
+    return NULL;
 }
 
 int main(void) {
     HdlcDecoder rx;
-    HdlcTestFrameSource source = {0};
-    HdlcDecoderFrame provided = {NULL, 3U};
-    HdlcDecoderAcquireSink const sourceSink = {
-        &HdlcTest_acquireFrame_, &source,
-    };
-    HdlcDecoderAcquireSink const providedSink = {&provide_, &provided};
-    HdlcDecoderAcquireSink const noAcquire = {NULL, NULL};
-    HdlcDecoderAcquireSink const nullFrame = {&provide_, NULL};
-    HdlcDecoderFrameSink const captureSink = {&capture_, NULL};
-    HdlcDecoderFrameSink const noEmit = {NULL, NULL};
+    HdlcDecoderSink_FrameAcquire const sourceSink = &acquireSource_;
+    HdlcDecoderSink_FrameAcquire const providedSink = &provide_;
+    HdlcDecoderSink_FrameAcquire const noAcquire = NULL;
+    HdlcDecoderSink_FrameAcquire const nullFrame = &nullAcquire_;
+    HdlcDecoderSink_FrameDone const captureSink = &capture_;
+    HdlcDecoderSink_FrameDone const noEmit = NULL;
     HdlcEncoder tx;
-    HdlcEncoderNotifySink const noNotify = {0};
+    HdlcEncoderSink_DoneNotify const noNotify = NULL;
     uint8_t raw[] = {0U, 0U, 0U};
-    HdlcEncoderFrameSink sink = {
-        raw, {&captureByte_, NULL}, {&gc_, NULL},
+    HdlcEncoderSink_Frame sink = {
+        raw, &captureByte_, &gc_,
     };
+    provided_ = (HdlcDecoderFrame){NULL, 3U};
     HdlcDecoderEvt const flag = {HDLC_DECODER_FRAME_FLAG_SIG, 0U};
     HdlcDecoderEvt const invalid = {(HdlcDecoderSignal)99, 0U};
     HdlcDecoderEvt const frame[] = {
@@ -137,29 +142,29 @@ int main(void) {
     EXPECT_FAULT(HdlcEncoder_ctor(NULL, &HdlcFraming_defaultVtbl,
                                  noNotify));
     EXPECT_FAULT(HdlcEncoder_ctor(&tx, NULL, noNotify));
-    CHECK(bytes_ == 6U && tx.sink == NULL);
+    CHECK(bytes_ == 6U && tx.frame == NULL);
     EXPECT_FAULT(HdlcEncoder_init(NULL, &sink));
     EXPECT_FAULT(HdlcEncoder_init(&tx, NULL));
-    HdlcEncoderFrameSink invalidSink = sink;
+    HdlcEncoderSink_Frame invalidSink = sink;
     invalidSink.raw = NULL;
     EXPECT_FAULT(HdlcEncoder_init(&tx, &invalidSink));
     invalidSink = sink;
-    invalidSink.emit.emit = NULL;
+    invalidSink.emit = NULL;
     EXPECT_FAULT(HdlcEncoder_init(&tx, &invalidSink));
     invalidSink = sink;
-    invalidSink.gc.gc = NULL;
+    invalidSink.gc = NULL;
     EXPECT_FAULT(HdlcEncoder_init(&tx, &invalidSink));
-    CHECK(reclaimed_ == 1U && tx.sink == NULL);
+    CHECK(reclaimed_ == 1U && tx.frame == NULL);
     EXPECT_FAULT(HdlcEncoder_dispatch(NULL));
     HdlcEncoder_dispatch(&tx);
     CHECK(bytes_ == 6U);
     HdlcEncoder_init(&tx, &sink);
     EXPECT_FAULT(HdlcEncoder_init(&tx, &sink));
-    CHECK(bytes_ == 6U && tx.sink == &sink);
+    CHECK(bytes_ == 6U && tx.frame == &sink);
     for (unsigned i = 0U; i < 7U; ++i) {
         HdlcEncoder_dispatch(&tx);
     }
-    CHECK(bytes_ == 12U && reclaimed_ == 2U && tx.sink == NULL);
+    CHECK(bytes_ == 12U && reclaimed_ == 2U && tx.frame == NULL);
 
     HdlcEncoder_init(&tx, &sink);
     HdlcEncoder_dispatch(&tx);
@@ -169,7 +174,7 @@ int main(void) {
     for (unsigned i = 0U; i < 6U; ++i) {
         HdlcEncoder_dispatch(&tx);
     }
-    CHECK(bytes_ == 18U && reclaimed_ == 3U && tx.sink == NULL);
+    CHECK(bytes_ == 18U && reclaimed_ == 3U && tx.frame == NULL);
     tx.state = UINT8_MAX;
     EXPECT_FAULT(HdlcEncoder_dispatch(&tx));
     HdlcEncoder_ctor(&tx, &HdlcFraming_defaultVtbl, noNotify);
@@ -188,28 +193,28 @@ int main(void) {
     EXPECT_FAULT(HdlcDecoder_dispatch(&rx, &flag));
     HdlcDecoder_ctor(&rx, &HdlcFraming_defaultVtbl,
                      providedSink, captureSink);
-    provided = (HdlcDecoderFrame){source.raw, 2U};
+    provided_ = (HdlcDecoderFrame){source.raw, 2U};
     EXPECT_FAULT(HdlcDecoder_dispatch(&rx, &flag));
     HdlcDecoder_ctor(&rx, &HdlcFraming_defaultVtbl,
                      providedSink, captureSink);
-    provided.size = sizeof(source.raw);
+    provided_.size = sizeof(source.raw);
     HdlcDecoder_dispatch(&rx, &flag);
-    rx.frameSize = provided.size;
+    rx.frameSize = provided_.size;
     EXPECT_FAULT(HdlcDecoder_dispatch(&rx, &zero));
     rx.frameSize = 0U;
     HdlcDecoder_dispatch(&rx, &zero);
-    rx.frameSize = provided.size;
+    rx.frameSize = provided_.size;
     EXPECT_FAULT(HdlcDecoder_dispatch(&rx, &zero));
     rx.frameSize = 1U;
     HdlcDecoder_dispatch(&rx, &zero);
     HdlcDecoderEvt const one = {HDLC_DECODER_BYTE_SIG, 1U};
     HdlcDecoder_dispatch(&rx, &one);
-    rx.frameSize = provided.size;
+    rx.frameSize = provided_.size;
     EXPECT_FAULT(HdlcDecoder_dispatch(&rx, &zero));
     rx.frameSize = 3U;
     HdlcDecoderEvt const escape = {HDLC_DECODER_ESCAPE_SIG, 0U};
     HdlcDecoder_dispatch(&rx, &escape);
-    rx.frameSize = provided.size;
+    rx.frameSize = provided_.size;
     EXPECT_FAULT(HdlcDecoder_dispatch(&rx, &zero));
     rx.frameSize = 3U;
     HdlcDecoderEvt const escapedZero = {HDLC_DECODER_BYTE_SIG, 0x20U};

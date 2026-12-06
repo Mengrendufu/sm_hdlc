@@ -30,15 +30,9 @@ typedef struct {
     size_t size;
 } HdlcDecoderFrame;
 
-typedef struct {
-    HdlcDecoderFrame *(*acquire)(void *ctx);
-    void *ctx;
-} HdlcDecoderAcquireSink;
+typedef HdlcDecoderFrame *(*HdlcDecoderSink_FrameAcquire)(void);
 
-typedef struct {
-    void (*emit)(void *ctx, HdlcDecoderFrame *frame);
-    void *ctx;
-} HdlcDecoderFrameSink;
+typedef void (*HdlcDecoderSink_FrameDone)(HdlcDecoderFrame *frame);
 
 typedef struct {
     HdlcDecoderFrame *frame;
@@ -46,15 +40,15 @@ typedef struct {
     uint8_t payloadRemaining;
     uint8_t checksum;
     uint8_t state;
-    HdlcFramingVtbl const *framing;
-    HdlcDecoderAcquireSink acquire;
-    HdlcDecoderFrameSink sink;
+    HdlcFramingVtbl const *esc;
+    HdlcDecoderSink_FrameAcquire acquire;
+    HdlcDecoderSink_FrameDone frameDone;
 } HdlcDecoder;
 
 void HdlcDecoder_ctor(HdlcDecoder *me,
                       HdlcFramingVtbl const *framing,
-                      HdlcDecoderAcquireSink acquire,
-                      HdlcDecoderFrameSink sink);
+                      HdlcDecoderSink_FrameAcquire acquire,
+                      HdlcDecoderSink_FrameDone frameDone);
 void HdlcDecoder_dispatch(HdlcDecoder *me, HdlcDecoderEvt const *e);
 
-#endif
+#endif // HDLC_DECODER_H_

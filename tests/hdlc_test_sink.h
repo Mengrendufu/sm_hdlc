@@ -21,25 +21,26 @@ typedef struct {
     bool ready;
 } HdlcTestByteSink;
 
-static inline void HdlcTest_captureByte_(void *ctx, uint8_t byte) {
-    HdlcTestByteSink *sink = ctx;
+static inline void HdlcTest_captureByte_(HdlcTestByteSink *sink, uint8_t byte) {
     if (sink->size >= sizeof(sink->wire)) {
         abort();
     }
     sink->wire[sink->size++] = byte;
 }
 
-static inline void HdlcTest_gc_(void *ctx, uint8_t const *raw) {
-    (void)ctx;
+static inline void HdlcTest_gc_(uint8_t const *raw) {
     (void)raw;
 }
 
-static inline void HdlcTest_notify_(void *ctx, HdlcEncoderStatus status) {
-    HdlcTestByteSink *sink = ctx;
+static inline void HdlcTest_notify_(HdlcTestByteSink *sink,
+                                    HdlcEncoderStatus status)
+{
     sink->ready = status == HDLC_ENCODER_READY;
 }
 
 static inline void HdlcTest_encode_(HdlcEncoder *encoder,
+                                    HdlcEncoderSink_Frame *frame,
+                                    uint8_t *raw,
                                     HdlcTestByteSink *output,
                                     uint8_t seq,
                                     uint8_t recId,
@@ -49,12 +50,9 @@ static inline void HdlcTest_encode_(HdlcEncoder *encoder,
     if (size > UINT8_MAX) {
         abort();
     }
-    uint8_t raw[4U + UINT8_MAX];
     HdlcTest_buildFrame_(raw, seq, recId, payload, size);
-    HdlcEncoderFrameSink sink = {
-        raw, {&HdlcTest_captureByte_, output}, {&HdlcTest_gc_, NULL},
-    };
-    HdlcEncoder_init(encoder, &sink);
+    frame->raw = raw;
+    HdlcEncoder_init(encoder, frame);
     while (!output->ready) {
         HdlcEncoder_dispatch(encoder);
     }

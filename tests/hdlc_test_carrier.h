@@ -17,8 +17,9 @@ typedef struct {
     uint8_t raw[3U + UINT8_MAX];
 } HdlcTestFrameSource;
 
-static inline HdlcDecoderFrame *HdlcTest_acquireFrame_(void *ctx) {
-    HdlcTestFrameSource *source = ctx;
+static inline HdlcDecoderFrame *HdlcTest_acquireFrame_(
+    HdlcTestFrameSource *source)
+{
     source->frame = (HdlcDecoderFrame){source->raw, sizeof(source->raw)};
     return &source->frame;
 }

@@ -26,17 +26,16 @@ ctest --test-dir /tmp/sm-hdlc-build-debug --output-on-failure
 - Do not add cancellation, completion queries, synchronous drive loops, standalone
   byte encoding, internal queues, buffer/DMA interfaces, implicit globals, or
   internal static state.
-- Interface values are copied into the instance at ctor/init, so temporary wrapper
-  structs need not outlive the call. Borrowed tables and descriptors must outlive
-  their use.
-- Every callback carries its own `ctx`. Do not assume an instance is embedded in a
-  host object and do not recover host state through `container_of`. A host may pass
-  null and recover its own state; the library must not require it.
-- `acquire.ctx` is the frame supplier and `emit.ctx` the consumer; they may name
-  different objects. `notify.ctx` is instance-level; encoder `emit.ctx` and
-  `gc.ctx` are frame-level and may also name different objects.
-- A context may be null only if its callback permits it; otherwise it must outlive
-  its use.
+- The notify callback is copied into the instance at ctor. The framing table and
+  the frame descriptor are borrowed and must outlive their use.
+- Every callback is a closed binding: one distinct function per instance, no
+  context parameter. A callback body must not serve more than one instance, and
+  two instances must not share one body.
+- An instance reaches its own state through file-scope or static storage. Do not
+  reintroduce a `void *` context parameter, and do not assume an instance is
+  embedded in a host object.
+- `acquire` returns the frame supplier's carrier, `emit` hands a frame to the
+  consumer; they are independent bindings and may name different owners.
 
 ## Wire format
 
@@ -88,8 +87,9 @@ ctest --test-dir /tmp/sm-hdlc-build-debug --output-on-failure
 - Provide no cancellation path. Once accepted, a frame must be driven to
   completion before its descriptor or raw storage is reused.
 - Clear the instance frame reference before GC and never access the descriptor or
-  raw afterwards. Notify and its context are instance-level and must outlive frame
-  GC.
+  raw afterwards. Notify is instance-level and must outlive frame GC.
+- GC receives only `raw`. Recover the carrier from it, for example with
+  `offsetof`, or track it per instance; nothing else identifies the allocation.
 - The sink must accept every emitted byte in order. No rejection, retry, or
   backpressure; advance only when a byte can be accepted.
 - READY reports frame reclamation only; output buffer reuse is a separate lifetime

@@ -20,7 +20,7 @@ enum {
 
 typedef struct {
     HdlcEncoder encoder;
-    HdlcEncoderFrameSink frame;
+    HdlcEncoderSink_Frame frame;
     uint8_t raw[APP_FRAME_CAPACITY];
     uint8_t wire[APP_WIRE_CAPACITY];
     size_t size;
@@ -29,75 +29,73 @@ typedef struct {
     bool ready;
 } App;
 
-static void App_emit_(void *ctx, uint8_t byte) {
-    App *app = ctx;
-    if (app->size == sizeof(app->wire)) {
+static App app;
+
+static void App_emit_(uint8_t byte) {
+    if (app.size == sizeof(app.wire)) {
         abort();
     }
-    app->wire[app->size++] = byte;
+    app.wire[app.size++] = byte;
 }
 
-static void App_gc_(void *ctx, uint8_t const *raw) {
-    App *app = ctx;
-    if (raw != app->raw || app->encoder.sink != NULL || app->inputAvailable) {
+static void App_gc_(uint8_t const *raw) {
+    if (raw != app.raw || app.encoder.frame != NULL || app.inputAvailable) {
         abort();
     }
-    app->inputAvailable = true;
-    ++app->reclaimed;
+    app.inputAvailable = true;
+    ++app.reclaimed;
 }
 
-static void App_notify_(void *ctx, HdlcEncoderStatus status) {
-    App *app = ctx;
-    if (status == HDLC_ENCODER_READY && !app->inputAvailable) {
+static void App_notify_(HdlcEncoderStatus status) {
+    if (status == HDLC_ENCODER_READY && !app.inputAvailable) {
         abort();
     }
-    app->ready = status == HDLC_ENCODER_READY;
+    app.ready = status == HDLC_ENCODER_READY;
 }
 
-static bool App_encode_(App *app, uint8_t const *expected, size_t size) {
-    if (!app->ready || !app->inputAvailable) {
+static bool App_encode_(uint8_t const *expected, size_t size) {
+    if (!app.ready || !app.inputAvailable) {
         abort();
     }
-    app->size = 0U;
-    app->inputAvailable = false;
-    HdlcEncoder_init(&app->encoder, &app->frame);
-    bool valid = !app->ready && app->size == 0U;
-    while (!app->ready) {
-        HdlcEncoder_dispatch(&app->encoder);
+    app.size = 0U;
+    app.inputAvailable = false;
+    HdlcEncoder_init(&app.encoder, &app.frame);
+    bool valid = !app.ready && app.size == 0U;
+    while (!app.ready) {
+        HdlcEncoder_dispatch(&app.encoder);
     }
-    valid = valid && app->inputAvailable && app->size == size
-            && memcmp(app->wire, expected, size) == 0;
+    valid = valid && app.inputAvailable && app.size == size
+            && memcmp(app.wire, expected, size) == 0;
     printf("wire=");
-    for (size_t i = 0U; i < app->size; ++i) {
-        printf("%s%02X", i == 0U ? "" : " ", (unsigned)app->wire[i]);
+    for (size_t i = 0U; i < app.size; ++i) {
+        printf("%s%02X", i == 0U ? "" : " ", (unsigned)app.wire[i]);
     }
     putchar('\n');
     return valid;
 }
 
 int main(void) {
-    App app = {0};
     app.ready = true;
     app.inputAvailable = true;
-    app.frame = (HdlcEncoderFrameSink){
-        app.raw, {&App_emit_, &app}, {&App_gc_, &app},
+    app.frame = (HdlcEncoderSink_Frame){
+        app.raw, &App_emit_, &App_gc_,
     };
     HdlcEncoder_ctor(&app.encoder, &HdlcFraming_defaultVtbl,
-                     (HdlcEncoderNotifySink){&App_notify_, &app});
+                     &App_notify_);
 
     uint8_t const first[] = {1U, 2U, 2U, 0x7EU, 0x7DU};
     uint8_t const firstWire[] = {
         0x7EU, 1U, 2U, 2U, 0x7DU, 0x5EU, 0x7DU, 0x5DU, 0xFFU, 0x7EU,
     };
     memcpy(app.raw, first, sizeof(first));
-    if (!App_encode_(&app, firstWire, sizeof(firstWire))) {
+    if (!App_encode_(firstWire, sizeof(firstWire))) {
         return EXIT_FAILURE;
     }
 
     uint8_t const second[] = {5U, 6U, 0U};
     uint8_t const secondWire[] = {0x7EU, 5U, 6U, 0U, 0xF4U, 0x7EU};
     memcpy(app.raw, second, sizeof(second));
-    if (!App_encode_(&app, secondWire, sizeof(secondWire))) {
+    if (!App_encode_(secondWire, sizeof(secondWire))) {
         return EXIT_FAILURE;
     }
     printf("reused=1 gc=%u\n", app.reclaimed);

@@ -31,24 +31,24 @@ typedef struct {
     size_t count;
 } App;
 
-static HdlcDecoderFrame *App_acquire_(void *ctx) {
-    App *app = ctx;
-    return &app->carrier;
+static App app;
+
+static HdlcDecoderFrame *App_acquire_(void) {
+    return &app.carrier;
 }
 
-static void App_receive_(void *ctx, HdlcDecoderFrame *frame) {
-    App *app = ctx;
+static void App_receive_(HdlcDecoderFrame *frame) {
     size_t const size = 3U + frame->raw[2];
-    if (app->count == APP_RESULT_CAPACITY || size > APP_FRAME_CAPACITY) {
+    if (app.count == APP_RESULT_CAPACITY || size > APP_FRAME_CAPACITY) {
         abort();
     }
-    AppResult *result = &app->results[app->count];
+    AppResult *result = &app.results[app.count];
     memcpy(result->raw, frame->raw, size);
     result->size = size;
-    ++app->count;
+    ++app.count;
 }
 
-static void App_input_(App *app, uint8_t const *bytes, size_t size) {
+static void App_input_(uint8_t const *bytes, size_t size) {
     HdlcFramingVtbl const *framing = &HdlcFraming_defaultVtbl;
     for (size_t i = 0U; i < size; ++i) {
         uint8_t const byte = bytes[i];
@@ -59,7 +59,7 @@ static void App_input_(App *app, uint8_t const *bytes, size_t size) {
                       ? HDLC_DECODER_ESCAPE_SIG : HDLC_DECODER_BYTE_SIG),
             .byte = byte,
         };
-        HdlcDecoder_dispatch(&app->decoder, &event);
+        HdlcDecoder_dispatch(&app.decoder, &event);
     }
 }
 
@@ -73,11 +73,10 @@ static void App_process_(AppResult const *result) {
 }
 
 int main(void) {
-    App app = {0};
     app.carrier = (HdlcDecoderFrame){app.working, sizeof(app.working)};
     HdlcDecoder_ctor(&app.decoder, &HdlcFraming_defaultVtbl,
-                     (HdlcDecoderAcquireSink){&App_acquire_, &app},
-                     (HdlcDecoderFrameSink){&App_receive_, &app});
+                     &App_acquire_,
+                     &App_receive_);
 
     uint8_t const packetA[] = {0x7EU, 1U, 2U, 2U, 0x7DU};
     uint8_t const packetB[] = {
@@ -85,11 +84,11 @@ int main(void) {
         3U, 4U, 0U, 0U, 0x7EU,
         5U, 6U, 0U, 0xF4U, 0x7EU,
     };
-    App_input_(&app, packetA, sizeof(packetA));
+    App_input_(packetA, sizeof(packetA));
     if (app.count != 0U) {
         return EXIT_FAILURE;
     }
-    App_input_(&app, packetB, sizeof(packetB));
+    App_input_(packetB, sizeof(packetB));
 
     uint8_t const first[] = {1U, 2U, 2U, 0x7EU, 0x7DU};
     uint8_t const second[] = {5U, 6U, 0U};

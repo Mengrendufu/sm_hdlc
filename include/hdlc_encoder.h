@@ -14,45 +14,36 @@
 #include <stdint.h>
 #include "hdlc_framing.h"
 
-typedef struct {
-    void (*emit)(void *ctx, uint8_t byte);
-    void *ctx;
-} HdlcEncoderByteSink;
-
-typedef struct {
-    void (*gc)(void *ctx, uint8_t const *raw);
-    void *ctx;
-} HdlcEncoderGcSink;
-
 typedef enum {
     HDLC_ENCODER_BUSY,
     HDLC_ENCODER_READY,
 } HdlcEncoderStatus;
 
-typedef struct {
-    void (*notify)(void *ctx, HdlcEncoderStatus status);
-    void *ctx;
-} HdlcEncoderNotifySink;
+typedef void (*HdlcEncoderByteSink)(uint8_t byte);
+
+typedef void (*HdlcEncoderGcSink)(uint8_t const *raw);
 
 typedef struct {
     uint8_t const *raw;
     HdlcEncoderByteSink emit;
     HdlcEncoderGcSink gc;
-} HdlcEncoderFrameSink;
+} HdlcEncoderSink_Frame;
+
+typedef void (*HdlcEncoderSink_DoneNotify)(HdlcEncoderStatus status);
 
 typedef struct {
     uint8_t state;
     size_t idx;
     uint8_t chksum;
-    HdlcEncoderFrameSink const *sink;
-    HdlcFramingVtbl const *framing;
-    HdlcEncoderNotifySink notify;
+    HdlcFramingVtbl const *esc;
+    HdlcEncoderSink_Frame const *frame;
+    HdlcEncoderSink_DoneNotify notify;
 } HdlcEncoder;
 
 void HdlcEncoder_ctor(HdlcEncoder *me,
                       HdlcFramingVtbl const *framing,
-                      HdlcEncoderNotifySink notify);
-void HdlcEncoder_init(HdlcEncoder *me, HdlcEncoderFrameSink const *sink);
+                      HdlcEncoderSink_DoneNotify notify);
+void HdlcEncoder_init(HdlcEncoder *me, HdlcEncoderSink_Frame const *frame);
 void HdlcEncoder_dispatch(HdlcEncoder *me);
 
-#endif
+#endif // HDLC_ENCODER_H_

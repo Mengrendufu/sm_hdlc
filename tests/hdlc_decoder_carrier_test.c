@@ -37,37 +37,37 @@ typedef struct {
     bool valid;
 } Owner;
 
-static HdlcDecoderFrame *acquire_(void *ctx) {
-    Owner *owner = ctx;
-    ++owner->acquired;
-    if (owner->working != NULL) {
+static Owner owner;
+
+static HdlcDecoderFrame *acquire_(void) {
+    ++owner.acquired;
+    if (owner.working != NULL) {
         abort();
     }
-    Carrier *carrier = malloc(sizeof(*carrier) + owner->capacity);
+    Carrier *carrier = malloc(sizeof(*carrier) + owner.capacity);
     if (carrier == NULL) {
         abort();
     }
-    carrier->frame = (HdlcDecoderFrame){carrier->raw, owner->capacity};
-    owner->working = carrier;
+    carrier->frame = (HdlcDecoderFrame){carrier->raw, owner.capacity};
+    owner.working = carrier;
     return &carrier->frame;
 }
 
-static void emit_(void *ctx, HdlcDecoderFrame *frame) {
-    Owner *owner = ctx;
-    owner->valid = owner->valid && owner->working != NULL
-                   && frame == &owner->working->frame
-                   && owner->decoder->frame == NULL
-                   && owner->decoder->frameSize == 0U;
-    owner->working = NULL;
-    if (owner->immediate) {
+static void emit_(HdlcDecoderFrame *frame) {
+    owner.valid = owner.valid && owner.working != NULL
+                  && frame == &owner.working->frame
+                  && owner.decoder->frame == NULL
+                  && owner.decoder->frameSize == 0U;
+    owner.working = NULL;
+    if (owner.immediate) {
         free(frame);
     } else {
-        if (owner->delivered >= 2U) {
+        if (owner.delivered >= 2U) {
             abort();
         }
-        owner->received[owner->delivered] = frame;
+        owner.received[owner.delivered] = frame;
     }
-    ++owner->delivered;
+    ++owner.delivered;
 }
 
 static void feed_(HdlcDecoder *decoder, uint8_t const *wire, size_t size) {
@@ -78,13 +78,12 @@ static void feed_(HdlcDecoder *decoder, uint8_t const *wire, size_t size) {
 
 int main(void) {
     HdlcDecoder decoder;
-    Owner owner = {0};
     owner.decoder = &decoder;
     owner.capacity = 3U;
     owner.valid = true;
     HdlcDecoder_ctor(&decoder, &HdlcFraming_defaultVtbl,
-                     (HdlcDecoderAcquireSink){&acquire_, &owner},
-                     (HdlcDecoderFrameSink){&emit_, &owner});
+                     &acquire_,
+                     &emit_);
     HdlcTest_input_(&decoder, 0x7EU);
     HdlcTest_input_(&decoder, 0x7EU);
     HdlcTest_input_(&decoder, 0x7DU);
@@ -198,8 +197,8 @@ int main(void) {
     feed_(&decoder, zero, 2U);
     working = owner.working;
     HdlcDecoder_ctor(&decoder, &HdlcFraming_defaultVtbl,
-                     (HdlcDecoderAcquireSink){&acquire_, &owner},
-                     (HdlcDecoderFrameSink){&emit_, &owner});
+                     &acquire_,
+                     &emit_);
     CHECK(decoder.frame == NULL && decoder.frameSize == 0U);
     CHECK(owner.working == working);
     free(working);

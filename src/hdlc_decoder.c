@@ -39,7 +39,7 @@ static void HdlcDecoder_append_(HdlcDecoder *me, uint8_t byte) {
 
 static void HdlcDecoder_enterActive_(HdlcDecoder *me) {
     if (me->frame == NULL) {
-        me->frame = (*me->acquire.acquire)(me->acquire.ctx);
+        me->frame = (*me->acquire)();
         HDLC_ASSERT(me->frame != NULL
                     && me->frame->raw != NULL
                     && me->frame->size >= 3U);
@@ -49,20 +49,20 @@ static void HdlcDecoder_enterActive_(HdlcDecoder *me) {
 
 void HdlcDecoder_ctor(HdlcDecoder *me,
                       HdlcFramingVtbl const *framing,
-                      HdlcDecoderAcquireSink acquire,
-                      HdlcDecoderFrameSink sink)
+                      HdlcDecoderSink_FrameAcquire acquire,
+                      HdlcDecoderSink_FrameDone frameDone)
 {
     HDLC_ASSERT(me != NULL);
-    HDLC_ASSERT(acquire.acquire != NULL);
-    HDLC_ASSERT(sink.emit != NULL);
+    HDLC_ASSERT(acquire != NULL);
+    HDLC_ASSERT(frameDone != NULL);
     HDLC_ASSERT(framing != NULL);
     HDLC_ASSERT(framing->frameFlag != NULL);
     HDLC_ASSERT(framing->escape != NULL);
     HDLC_ASSERT(framing->transform != NULL);
     HDLC_ASSERT((*framing->frameFlag)() != (*framing->escape)());
-    me->framing = framing;
+    me->esc = framing;
     me->acquire = acquire;
-    me->sink = sink;
+    me->frameDone = frameDone;
     me->frame = NULL;
     HdlcDecoder_clearFrame_(me);
     me->state = HDLC_RX_IDLE_;
@@ -103,7 +103,7 @@ void HdlcDecoder_dispatch(HdlcDecoder *me, HdlcDecoderEvt const *e) {
                 HdlcDecoder_clearFrame_(me);
                 me->state = HDLC_RX_IDLE_;
             } else if (e->sig == HDLC_DECODER_BYTE_SIG) {
-                HdlcDecoder_append_(me, (*me->framing->transform)(e->byte));
+                HdlcDecoder_append_(me, (*me->esc->transform)(e->byte));
                 me->state = HDLC_RX_WAIT_REC_ID_;
             }
             break;
@@ -128,7 +128,7 @@ void HdlcDecoder_dispatch(HdlcDecoder *me, HdlcDecoderEvt const *e) {
                 HdlcDecoder_clearFrame_(me);
                 me->state = HDLC_RX_IDLE_;
             } else if (e->sig == HDLC_DECODER_BYTE_SIG) {
-                HdlcDecoder_append_(me, (*me->framing->transform)(e->byte));
+                HdlcDecoder_append_(me, (*me->esc->transform)(e->byte));
                 me->state = HDLC_RX_WAIT_LENGTH_;
             }
             break;
@@ -161,7 +161,7 @@ void HdlcDecoder_dispatch(HdlcDecoder *me, HdlcDecoderEvt const *e) {
                 HdlcDecoder_clearFrame_(me);
                 me->state = HDLC_RX_IDLE_;
             } else if (e->sig == HDLC_DECODER_BYTE_SIG) {
-                uint8_t const length = (*me->framing->transform)(e->byte);
+                uint8_t const length = (*me->esc->transform)(e->byte);
                 HdlcDecoder_append_(me, length);
                 me->payloadRemaining = length;
                 if (3U + me->payloadRemaining > me->frame->size) {
@@ -198,7 +198,7 @@ void HdlcDecoder_dispatch(HdlcDecoder *me, HdlcDecoderEvt const *e) {
                 HdlcDecoder_clearFrame_(me);
                 me->state = HDLC_RX_IDLE_;
             } else if (e->sig == HDLC_DECODER_BYTE_SIG) {
-                HdlcDecoder_append_(me, (*me->framing->transform)(e->byte));
+                HdlcDecoder_append_(me, (*me->esc->transform)(e->byte));
                 --me->payloadRemaining;
                 if (me->payloadRemaining == 0U) {
                     me->state = HDLC_RX_WAIT_CHECKSUM_;
@@ -220,7 +220,7 @@ void HdlcDecoder_dispatch(HdlcDecoder *me, HdlcDecoderEvt const *e) {
                     me->frame = NULL;
                     HdlcDecoder_clearFrame_(me);
                     me->state = HDLC_RX_IDLE_;
-                    (*me->sink.emit)(me->sink.ctx, frame);
+                    (*me->frameDone)(frame);
                 } else {
                     HdlcDecoder_clearFrame_(me);
                     me->state = HDLC_RX_IDLE_;
@@ -236,13 +236,13 @@ void HdlcDecoder_dispatch(HdlcDecoder *me, HdlcDecoderEvt const *e) {
                 HdlcDecoder_clearFrame_(me);
                 me->state = HDLC_RX_IDLE_;
             } else if (e->sig == HDLC_DECODER_BYTE_SIG) {
-                uint8_t const checksum = (*me->framing->transform)(e->byte);
+                uint8_t const checksum = (*me->esc->transform)(e->byte);
                 if ((uint8_t)(me->checksum + checksum) == 0xFFU) {
                     HdlcDecoderFrame *frame = me->frame;
                     me->frame = NULL;
                     HdlcDecoder_clearFrame_(me);
                     me->state = HDLC_RX_IDLE_;
-                    (*me->sink.emit)(me->sink.ctx, frame);
+                    (*me->frameDone)(frame);
                 } else {
                     HdlcDecoder_clearFrame_(me);
                     me->state = HDLC_RX_IDLE_;
